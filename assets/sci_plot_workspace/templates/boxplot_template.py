@@ -31,7 +31,6 @@ def load_data(demo: bool = False) -> tuple[list[np.ndarray], list[int]]:
         data = np.genfromtxt(raw_file, delimiter=",", names=True, ndmin=1)
         group_values = np.asarray(data["p_c"], dtype=float)
         response = np.asarray(data["epsilon_p"], dtype=float)
-        source = raw_file.name
     else:
         if not demo:
             raise FileNotFoundError(f"Missing real data: {raw_file}. Use --demo only for synthetic examples.")
@@ -44,7 +43,6 @@ def load_data(demo: bool = False) -> tuple[list[np.ndarray], list[int]]:
                 rng.normal(0.25, 0.035, 24),
             ]
         )
-        source = "demo data"
 
     valid = np.isfinite(group_values) & np.isfinite(response)
     if not np.any(valid):
@@ -62,13 +60,12 @@ def load_data(demo: bool = False) -> tuple[list[np.ndarray], list[int]]:
         header="p_c,epsilon_p",
         comments="",
     )
-    print(f"[data] Source: {source}; n={len(valid)}; missing/invalid removed={np.count_nonzero(~valid)}")
     return data_groups, groups
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--demo", action="store_true", help="Use synthetic example data, never research results")
+    parser.add_argument("--demo", action="store_true", help="Use synthetic examples")
     demo = parser.parse_args().demo
     font_name = check_font("Times New Roman", allow_fallback=False)
     set_sci_style(font_name=font_name, font_size=11)

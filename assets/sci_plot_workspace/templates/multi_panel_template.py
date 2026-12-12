@@ -32,14 +32,12 @@ def load_data(demo: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         x = np.asarray(data["s"], dtype=float)
         y1 = np.asarray(data["sigma_d"], dtype=float)
         y2 = np.asarray(data["epsilon_p"], dtype=float)
-        source = raw_file.name
     else:
         if not demo:
             raise FileNotFoundError(f"Missing real data: {raw_file}. Use --demo only for synthetic examples.")
         x = np.linspace(0, 10, 21)
         y1 = 40 + 16 * x + 8 * np.sin(x / 2)
         y2 = 0.05 + 0.025 * x + 0.015 * np.cos(x / 2)
-        source = "demo data"
 
     valid = np.isfinite(x) & np.isfinite(y1) & np.isfinite(y2)
     if not np.any(valid):
@@ -52,13 +50,12 @@ def load_data(demo: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         header="s,sigma_d,epsilon_p",
         comments="",
     )
-    print(f"[data] Source: {source}; n={len(x)}; missing/invalid removed={np.count_nonzero(~valid)}")
     return x[valid], y1[valid], y2[valid]
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--demo", action="store_true", help="Use synthetic example data, never research results")
+    parser.add_argument("--demo", action="store_true", help="Use synthetic examples")
     demo = parser.parse_args().demo
     font_name = check_font("Times New Roman", allow_fallback=False)
     set_sci_style(font_name=font_name, font_size=11)

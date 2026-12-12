@@ -31,13 +31,11 @@ def load_data(demo: bool = False) -> np.ndarray:
     if raw_file.exists() and not demo:
         data = np.genfromtxt(raw_file, delimiter=",", names=True, ndmin=1)
         residual = np.asarray(data["r"], dtype=float)
-        source = raw_file.name
     else:
         if not demo:
             raise FileNotFoundError(f"Missing real data: {raw_file}. Use --demo only for synthetic examples.")
         rng = np.random.default_rng(42)
         residual = rng.normal(0, 1.0, size=120)
-        source = "demo data"
 
     valid = np.isfinite(residual)
     if not np.any(valid):
@@ -49,13 +47,12 @@ def load_data(demo: bool = False) -> np.ndarray:
         header="r",
         comments="",
     )
-    print(f"[data] Source: {source}; n={len(residual)}; missing/invalid removed={np.count_nonzero(~valid)}")
     return residual[valid]
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--demo", action="store_true", help="Use synthetic example data, never research results")
+    parser.add_argument("--demo", action="store_true", help="Use synthetic examples")
     demo = parser.parse_args().demo
     font_name = check_font("Times New Roman", allow_fallback=False)
     set_sci_style(font_name=font_name, font_size=11)

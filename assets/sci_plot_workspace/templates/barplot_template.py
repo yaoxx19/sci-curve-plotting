@@ -32,14 +32,12 @@ def load_data(demo: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         pressure = np.asarray(data["p_c"], dtype=float)
         mean_value = np.asarray(data["E_d"], dtype=float)
         error_value = np.asarray(data["sd"], dtype=float)
-        source = raw_file.name
     else:
         if not demo:
             raise FileNotFoundError(f"Missing real data: {raw_file}. Use --demo only for synthetic examples.")
         pressure = np.asarray([100, 200, 300], dtype=float)
         mean_value = np.asarray([18.2, 25.4, 31.6], dtype=float)
         error_value = np.asarray([1.6, 1.9, 2.1], dtype=float)
-        source = "demo data"
 
     valid = np.isfinite(pressure) & np.isfinite(mean_value) & np.isfinite(error_value)
     if not np.any(valid):
@@ -52,13 +50,12 @@ def load_data(demo: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         header="p_c,E_d,sd",
         comments="",
     )
-    print(f"[data] Source: {source}; n={len(pressure)}; missing/invalid removed={np.count_nonzero(~valid)}")
     return pressure[valid], mean_value[valid], error_value[valid]
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--demo", action="store_true", help="Use synthetic example data, never research results")
+    parser.add_argument("--demo", action="store_true", help="Use synthetic examples")
     demo = parser.parse_args().demo
     font_name = check_font("Times New Roman", allow_fallback=False)
     set_sci_style(font_name=font_name, font_size=11)

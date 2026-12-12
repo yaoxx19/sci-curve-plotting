@@ -24,7 +24,7 @@ from style.plot_style import (  # noqa: E402
 
 
 def load_data(demo: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Load raw data or create demo data, then save processed data."""
+    """Load CSV columns or generate the requested demo."""
     raw_file = PROJECT_ROOT / "data" / "line_plot_data.csv"
     processed_dir = PROJECT_ROOT / "data" / ("processed_demo" if demo else "processed")
     processed_dir.mkdir(parents=True, exist_ok=True)
@@ -34,14 +34,12 @@ def load_data(demo: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         x = np.asarray(data["s"], dtype=float)
         y1 = np.asarray(data["q_1"], dtype=float)
         y2 = np.asarray(data["q_2"], dtype=float)
-        source = raw_file.name
     else:
         if not demo:
             raise FileNotFoundError(f"Missing real data: {raw_file}. Use --demo only for synthetic examples.")
         x = np.linspace(0, 10, 11)
         y1 = 32 + 16 * x + 8 * np.sin(x / 1.7)
         y2 = 24 + 14 * x + 10 * np.cos(x / 2.1)
-        source = "demo data"
 
     valid = np.isfinite(x) & np.isfinite(y1) & np.isfinite(y2)
     if not np.any(valid):
@@ -54,13 +52,12 @@ def load_data(demo: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         header="s,q_1,q_2",
         comments="",
     )
-    print(f"[data] Source: {source}; n={len(x)}; missing/invalid removed={np.count_nonzero(~valid)}")
     return x[valid], y1[valid], y2[valid]
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--demo", action="store_true", help="Use synthetic example data, never research results")
+    parser.add_argument("--demo", action="store_true", help="Use synthetic examples")
     demo = parser.parse_args().demo
     font_name = check_font("Times New Roman", allow_fallback=False)
     set_sci_style(font_name=font_name, font_size=11)
