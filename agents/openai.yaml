@@ -1,0 +1,7 @@
+interface:
+  display_name: "绘图规范skill"
+  short_description: "创建与检查 SCI 论文曲线图，图例完整置于绘图区内并避开数据"
+  default_prompt: "使用 $sci-curve-plotting 按我的数据绘制 SCI 论文曲线图，图例放在绘图区内并避开数据。"
+
+policy:
+  allow_implicit_invocation: true
