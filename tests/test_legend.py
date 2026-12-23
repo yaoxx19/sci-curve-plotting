@@ -61,6 +61,67 @@ class TestLegend(unittest.TestCase):
                 save_figure(self.fig, "bad", dest)
 
 
+class TestTypography(unittest.TestCase):
+    def setUp(self):
+        from style.plot_style import set_sci_style
+
+        context = matplotlib.rc_context()
+        context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
+        set_sci_style("DejaVu Serif")
+        self.fig, self.ax = plt.subplots(figsize=(3.54, 2.05))
+        self.addCleanup(plt.close, self.fig)
+        self.fig.subplots_adjust(left=0.18, right=0.98)
+        self.ax.set(xlabel=r"$x_3$", ylabel=r"$y^{2}$")
+        format_axes(self.ax, xlim=(0, 1), ylim=(0, 1))
+        self.line, = self.ax.plot([0, 1], [.1, .1], label="Test 1")
+
+    def test_legend_case_and_exceptions(self):
+        legend = place_legend(self.ax, title="Results")
+        self.assertEqual(legend.get_title().get_text(), "results")
+        self.assertEqual(legend.get_texts()[0].get_text(), "test 1")
+        self.assertEqual(self.line.get_label(), "Test 1")
+        for original, expected in [
+            ("TEST DEM", "test DEM"), ("Model 1 kPa", "model 1 kPa"),
+            ("Toyoura Sand", "Toyoura sand"), ("Group A", "group A"),
+            ("Test 5 Pa", "test 5 Pa"), ("FEM Fit", "FEM fit"),
+            (r"$E_{50}$ (MPa)", r"$E_{50}$ (MPa)"),
+        ]:
+            leg = place_legend(self.ax, labels=[original], preserve_case=("Toyoura",))
+            self.assertEqual(leg.get_texts()[0].get_text(), expected)
+
+    def test_table_case_and_upright_glyphs(self):
+        from matplotlib.mathtext import MathTextParser
+
+        marker = self.ax.scatter([0.5], [0.1])
+        legend = place_table_legend(self.ax, [(marker, self.line, "Case 1")],
+                                    methods=("Test", "DEM"), parameter=r"$\sigma_3$")
+        cells = [t.get_text() for t in legend.findobj(matplotlib.text.Text)]
+        for label in ("test", "DEM", "case 1", r"$\sigma_3$"):
+            self.assertIn(label, cells)
+        formula = r"$x_3=1.2\times10^{-2}$"
+        self.ax.text(0.5, 0.3, formula)
+        report = validate_figure(self.fig, self.ax)
+        self.assertTrue(report["all_numbers_upright"])
+        glyphs = MathTextParser("path").parse(formula).glyphs
+        styles = {chr(code): face.style_name.lower() for face, _, code, *_ in glyphs}
+        self.assertIn("italic", styles["x"])
+        for digit in "0123":
+            self.assertNotIn("italic", styles[digit])
+
+    def test_no_slanted_digits_in_export(self):
+        note = self.ax.annotate("1.2", (.1, .4))
+        tick = self.ax.get_xticklabels()[0]
+        with TemporaryDirectory() as dest:
+            for text, style in [(note, "italic"), (tick, "oblique"),
+                                (self.fig.text(.4, .7, "2"), "italic")]:
+                text.set_fontstyle(style)
+                with self.assertRaisesRegex(ValueError, "upright digits"):
+                    save_figure(self.fig, "bad", dest)
+                text.set_fontstyle("normal")
+            self.assertFalse(list(Path(dest).iterdir()))
+
+
 class TestTableLegend(unittest.TestCase):
     def setUp(self):
         self.fig, self.ax = plt.subplots(figsize=(3.54, 2.05))

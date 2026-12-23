@@ -131,7 +131,9 @@ def set_sci_style(
             "ps.fonttype": 42,
             "svg.fonttype": "none",
             "mathtext.fontset": "custom",
-            "mathtext.default": "it",
+            # Matplotlib's native math mode italicizes variables, not digits.
+            "mathtext.default": mpl.rcParamsDefault["mathtext.default"],
+            "font.style": "normal",
             "mathtext.rm": detected_font,
             "mathtext.it": f"{detected_font}:italic",
             "mathtext.bf": f"{detected_font}:bold",
@@ -465,24 +467,67 @@ def _enforce_legend_text_style(legend: Legend) -> Legend:
     return legend
 
 
-def _legend_numbers_are_upright(ax: plt.Axes) -> bool:
-    for legend in _get_legends(ax):
-        for text in legend.get_texts():
-            content = text.get_text()
-            if not re.search(r"\d", content):
-                continue
-            if text.get_fontstyle() in {"italic", "oblique"}:
-                return False
-            for command in (r"\mathit{", r"\textit{"):
-                start = content.find(command)
-                while start >= 0:
-                    end = content.find("}", start + len(command))
-                    if end < 0:
-                        break
-                    if any(character.isdigit() for character in content[start + len(command) : end]):
-                        return False
-                    start = content.find(command, end + 1)
+def _numbers_are_upright(text) -> bool:
+    """Check the actual math glyphs, including subscripts and exponents."""
+    from matplotlib.mathtext import MathTextParser
+
+    for line in text.get_text().splitlines():
+        if not any(c.isdigit() for c in line):
+            continue
+        if text.get_parse_math() and mpl.cbook.is_math_text(line) and not text.get_usetex():
+            glyphs = MathTextParser("path").parse(line, prop=text.get_fontproperties()).glyphs
+            for face, _, code, *_ in glyphs:
+                if chr(code).isdigit() and re.search("italic|oblique", face.style_name, re.I):
+                    return False
+        elif text.get_fontstyle() != "normal":
+            return False
     return True
+
+
+def _number_errors(fig):
+    """Visit visible text only, including annotations and custom legend cells."""
+    def visible_text(artist):
+        if not artist.get_visible():
+            return
+        if isinstance(artist, mpl.text.Text):
+            yield artist
+        else:
+            for child in artist.get_children():
+                yield from visible_text(child)
+
+    return [f"Use upright digits in {text.get_text()!r}. Use math mode for variables "
+            r"and \mathrm{...} for numeric parts."
+            for text in visible_text(fig) if not _numbers_are_upright(text)]
+
+
+def _legend_numbers_are_upright(ax: plt.Axes) -> bool:
+    return all(_numbers_are_upright(text) for legend in _get_legends(ax)
+               for text in legend.findobj(mpl.text.Text) if text.get_visible())
+
+
+def _legend_case(label, preserve_case):
+    """Lowercase prose only. Keep math, units, identifiers and named exceptions."""
+    if label in preserve_case:
+        return label
+    acronyms = {"DEM", "FEM", "FDM", "CFD", "CPT", "SPT"}
+    units = {"Pa", "Hz", "N", "J", "W", "V", "K", "A", "L", "Bq", "Gy", "Sv", "Wh", "Nm"}
+    words = {"test", "tests", "experiment", "experimental", "simulation", "model",
+             "prediction", "measured", "predicted", "data", "group", "case", "fit"}
+
+    def word(match):
+        token = match.group()
+        if token in preserve_case or token in units or len(token) == 1:
+            return token
+        if token.upper() in acronyms:
+            return token.upper()
+        if token.lower() in words or token.istitle():
+            return token.lower()
+        return token  # Other acronyms and mixed-case symbols such as kPa and MPa.
+
+    parts = re.split(r"((?<!\\)\$(?:\\\$|[^$])*\$)", str(label))
+    for i in range(0, len(parts), 2):
+        parts[i] = re.sub(r"[A-Za-z]+", word, parts[i])
+    return "".join(parts)
 
 
 def place_legend(
@@ -497,9 +542,10 @@ def place_legend(
     outside_pad_inches=None,
     *,
     preferred_loc: str | None = None,
+    preserve_case: Sequence[str] = (),
     **legend_kwargs: object,
 ) -> Legend:
-    """Find a clear interior placement. Legacy outside options cannot relax this rule."""
+    """Find a clear interior placement. Pass proper names in preserve_case."""
     if "loc" in legend_kwargs:
         if candidate_locs is not None:
             raise ValueError("Use either loc or candidate_locs.")
@@ -514,6 +560,9 @@ def place_legend(
             labels = names if handles is automatic else [h.get_label() for h in handles]
     if not labels or len(labels) != len(handles):
         raise ValueError("Provide matching handles and non-empty labels.")
+    labels = [_legend_case(label, preserve_case) for label in labels]
+    if legend_kwargs.get("title"):
+        legend_kwargs["title"] = _legend_case(legend_kwargs["title"], preserve_case)
     fig = ax.figure
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
@@ -601,12 +650,14 @@ def place_table_legend(
     *,
     methods: Sequence[str],
     parameter: str,
+    preserve_case: Sequence[str] = (),
     candidate_locs: Sequence[str | tuple[float, float]] | None = None,
 ) -> Legend:
     """Place a frameless comparison legend. Each row is (*artists, condition_label).
 
     Pass the actual plot/scatter artists in method order. Use consistent units
     and short single-line labels. The parameter header may use mathtext.
+    Pass case-sensitive names in preserve_case, e.g. ("Toyoura",).
     """
     from matplotlib.collections import PathCollection
     from matplotlib.font_manager import FontProperties
@@ -636,6 +687,9 @@ def place_table_legend(
         item.set_figure(fig)
         return item.get_window_extent(renderer).width / renderer.points_to_pixels(1)
 
+    methods = [_legend_case(name, preserve_case) for name in methods]
+    labels = [_legend_case(label, preserve_case) for label in labels]
+    parameter = _legend_case(parameter, preserve_case)
     widths = [max(width(name), 1.65 * size) for name in methods]
     gap = 0.33 * size
     indent = max(0, (max(map(width, labels)) - width(parameter)) / 2)
@@ -643,7 +697,7 @@ def place_table_legend(
     entries = [_LegendRow(None), *(_LegendRow(row[:-1]) for row in rows)]
     return place_legend(
         ax, entries, [parameter, *labels], candidate_locs=candidate_locs, preferred_loc="upper left",
-        handler_map={_LegendRow: handler}, prop=font, frameon=False,
+        preserve_case=preserve_case, handler_map={_LegendRow: handler}, prop=font, frameon=False,
         handlelength=(sum(widths) + gap * (len(widths) - 1)) / size,
         handletextpad=0.24, labelspacing=0.10, borderpad=0.12,
         borderaxespad=0.25, numpoints=1, scatterpoints=1, scatteryoffsets=[0.5],
@@ -706,6 +760,8 @@ def validate_figure(
     effective_height_reason = (height_adjustment_reason or "").strip() or None
     legend_errors = _legend_errors(fig)
     errors.extend(legend_errors)
+    number_errors = _number_errors(fig)
+    errors.extend(number_errors)
 
     try:
         detected_font = check_font(active_font, allow_fallback=False)
@@ -799,9 +855,6 @@ def validate_figure(
         if any(not np.isclose(size, font_size, atol=0.1) for size in sizes):
             errors.append(f"{prefix}: visible font sizes must be {font_size:g} pt.")
 
-        if not _legend_numbers_are_upright(item):
-            errors.append(f"{prefix}: numbers in legend text must use upright font, not italic or oblique.")
-
     report = {
         "font": detected_font,
         "font_size_pt": font_size,
@@ -817,6 +870,7 @@ def validate_figure(
             any(_forbidden_tick_visibility(axis)) for axis in axes
         ),
         "zero_ticks_clean": all(_zero_tick_labels_are_clean(axis) for axis in axes),
+        "all_numbers_upright": not number_errors,
         "legend_numbers_upright": all(_legend_numbers_are_upright(axis) for axis in axes),
         "errors": errors,
         "warnings": warnings_list,
@@ -841,8 +895,8 @@ def validate_figure(
     )
     print(f"  Zero tick labels use '0': {'yes' if report['zero_ticks_clean'] else 'no'}")
     print(
-        "  Legend numbers upright: "
-        f"{'yes' if report['legend_numbers_upright'] else 'no'}"
+        "  All numbers upright: "
+        f"{'yes' if report['all_numbers_upright'] else 'no'}"
     )
     print(f"  Axis count: {len(axes)}")
 
@@ -863,7 +917,7 @@ def validate_figure(
 
 def save_figure(fig: plt.Figure, filename: str, out_dir: str | Path = "figures") -> dict[str, Path]:
     """Save a figure as PNG, PDF, and SVG with SCI output settings."""
-    errors = _legend_errors(fig)
+    errors = _legend_errors(fig) + _number_errors(fig)
     if errors:
         raise ValueError(errors[0])
     out_root = Path(out_dir)
