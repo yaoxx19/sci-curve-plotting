@@ -495,6 +495,8 @@ def place_legend(
     outside_bbox_to_anchor=None,
     expand_canvas_for_outside=False,
     outside_pad_inches=None,
+    *,
+    preferred_loc: str | None = None,
     **legend_kwargs: object,
 ) -> Legend:
     """Find a clear interior placement. Legacy outside options cannot relax this rule."""
@@ -523,7 +525,9 @@ def place_legend(
         if candidate_locs is not None:
             yield from candidate_locs
             return
-        yield from preferred
+        if preferred_loc is not None:
+            yield preferred_loc
+        yield from (loc for loc in preferred if loc != preferred_loc)
         # Search gaps between named locations using the measured legend size.
         probe = Legend(ax, handles, labels, loc="center", **legend_kwargs)
         size = _enforce_legend_text_style(probe).get_window_extent(renderer)
@@ -546,6 +550,104 @@ def place_legend(
                 return legend
             legend.remove()
     raise ValueError("No clear legend position inside the axes. Shorten labels, change ncols or split panels.")
+
+
+class _LegendRow:
+    """A row of method symbols, or the header if cells is None."""
+
+    def __init__(self, cells):
+        self.cells = cells
+
+
+class _RowHandler:
+    """Lay out symbols in physical points so the columns survive vector export."""
+
+    def __init__(self, methods, widths, gap, heading_indent):
+        self.methods = methods
+        self.widths = widths
+        self.gap = gap
+        self.heading_indent = heading_indent
+
+    def legend_artist(self, legend, row, fontsize, handlebox):
+        from matplotlib.text import Text
+
+        transform = handlebox.get_transform()
+        x = 0.0
+        for index, width in enumerate(self.widths):
+            if row.cells is None:
+                artist = Text(x + width / 2, 0, self.methods[index], ha="center",
+                              va="baseline", fontproperties=legend.prop, transform=transform)
+                handlebox.add_artist(artist)
+            else:
+                handle = row.cells[index]
+                handler = Legend.get_legend_handler(legend.get_legend_handler_map(), handle)
+                length = min(width, 1.65 * fontsize)
+                symbols = handler.create_artists(
+                    legend, handle, -(x + (width - length) / 2), 0, length,
+                    handlebox.height, fontsize, transform,
+                )
+                for artist in symbols:
+                    handlebox.add_artist(artist)
+            x += width + self.gap
+        if row.cells is None:
+            # Center the parameter heading over the widest value.
+            handlebox.width += self.heading_indent
+        return handlebox.get_children()[0]
+
+
+def place_table_legend(
+    ax: plt.Axes,
+    rows: Sequence[tuple],
+    *,
+    methods: Sequence[str],
+    parameter: str,
+    candidate_locs: Sequence[str | tuple[float, float]] | None = None,
+) -> Legend:
+    """Place a frameless comparison legend. Each row is (*artists, condition_label).
+
+    Pass the actual plot/scatter artists in method order. Use consistent units
+    and short single-line labels. The parameter header may use mathtext.
+    """
+    from matplotlib.collections import PathCollection
+    from matplotlib.font_manager import FontProperties
+    from matplotlib.text import Text
+
+    if isinstance(methods, str) or len(methods) < 2 or not len(rows):
+        raise ValueError("Supply at least two method headings and one condition row.")
+    if any(len(row) != len(methods) + 1 for row in rows):
+        raise ValueError("Each row needs one artist per method, followed by a condition label.")
+    labels = [row[-1] for row in rows]
+    if any(not isinstance(s, str) or not s.strip() or "\n" in s
+           for s in [*methods, parameter, *labels]):
+        raise ValueError("Headings and condition labels must be non-empty single-line strings.")
+    for row in rows:
+        for artist in row[:-1]:
+            if not isinstance(artist, (plt.Line2D, PathCollection)) or artist.axes is not ax:
+                raise ValueError("Use the corresponding plot or scatter artist from this axes.")
+
+    fig = ax.figure
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    font = FontProperties(size=mpl.rcParams["font.size"], weight="normal", style="normal")
+    size = font.get_size_in_points()
+
+    def width(text):
+        item = Text(text=text, fontproperties=font)
+        item.set_figure(fig)
+        return item.get_window_extent(renderer).width / renderer.points_to_pixels(1)
+
+    widths = [max(width(name), 1.65 * size) for name in methods]
+    gap = 0.33 * size
+    indent = max(0, (max(map(width, labels)) - width(parameter)) / 2)
+    handler = _RowHandler(methods, widths, gap, indent)
+    entries = [_LegendRow(None), *(_LegendRow(row[:-1]) for row in rows)]
+    return place_legend(
+        ax, entries, [parameter, *labels], candidate_locs=candidate_locs, preferred_loc="upper left",
+        handler_map={_LegendRow: handler}, prop=font, frameon=False,
+        handlelength=(sum(widths) + gap * (len(widths) - 1)) / size,
+        handletextpad=0.24, labelspacing=0.10, borderpad=0.12,
+        borderaxespad=0.25, numpoints=1, scatterpoints=1, scatteryoffsets=[0.5],
+    )
 
 
 def _legend_errors(fig):

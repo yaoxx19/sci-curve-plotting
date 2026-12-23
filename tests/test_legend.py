@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "assets/sci_plot_workspace"))
-from style.plot_style import format_axes, place_legend, save_figure, validate_figure
+from style.plot_style import format_axes, place_legend, place_table_legend, save_figure, validate_figure
 
 
 class TestLegend(unittest.TestCase):
@@ -59,6 +59,67 @@ class TestLegend(unittest.TestCase):
         with TemporaryDirectory() as dest:
             with self.assertRaisesRegex(ValueError, "inside"):
                 save_figure(self.fig, "bad", dest)
+
+
+class TestTableLegend(unittest.TestCase):
+    def setUp(self):
+        self.fig, self.ax = plt.subplots(figsize=(3.54, 2.05))
+        self.addCleanup(plt.close, self.fig)
+        self.ax.set(xlabel="$x$", ylabel="$y$")
+        self.rows = []
+        for i, (color, marker, line) in enumerate([("green", "o", "-"), ("blue", "x", "--")]):
+            y = 0.1 + i * 0.2
+            points = self.ax.scatter([0.2, 0.7], [y, y], color=color, marker=marker)
+            model, = self.ax.plot([0, 1], [y, y], color=color, ls=line)
+            self.rows.append((points, model, f"{i + 1} kPa"))
+        format_axes(self.ax, xlim=(0, 1), ylim=(0, 1))
+
+    def table(self):
+        return place_table_legend(self.ax, self.rows, methods=("test", "model"), parameter="$p$")
+
+    def test_table_uses_real_styles_and_one_label_per_row(self):
+        legend = self.table()
+        self.assertTrue(validate_figure(self.fig, self.ax)["legends_inside_and_clear"])
+        box = legend.get_window_extent()
+        self.assertLess(box.x0, self.ax.bbox.x0 + 15)
+        self.assertGreater(box.y1, self.ax.bbox.y1 - 15)
+        self.assertEqual([t.get_text() for t in legend.get_texts()], ["$p$", "1 kPa", "2 kPa"])
+        headings = {t.get_text(): t for t in legend.findobj(matplotlib.text.Text)}
+        symbols = legend.findobj(matplotlib.collections.PathCollection)
+        lines = legend.findobj(plt.Line2D)
+        self.assertEqual((len(symbols), len(lines)), (2, 2))
+        for (points, model, label), symbol, line in zip(self.rows, symbols, lines):
+            self.assertEqual(line.get_linestyle(), model.get_linestyle())
+            self.assertEqual(line.get_color(), model.get_color())
+            np.testing.assert_allclose(symbol.get_paths()[0].vertices, points.get_paths()[0].vertices)
+            x, y = symbol.get_offset_transform().transform(symbol.get_offsets())[0]
+            self.assertAlmostEqual(x, headings["test"].get_window_extent().get_points()[:, 0].mean())
+            line_box = line.get_window_extent()
+            self.assertAlmostEqual(line_box.y0, y)
+            self.assertAlmostEqual(line_box.get_points()[:, 0].mean(),
+                                   headings["model"].get_window_extent().get_points()[:, 0].mean())
+            self.assertTrue(headings[label].get_window_extent().containsy(y))
+        # Match the SCI style's editable SVG export without requiring OS fonts in CI.
+        with TemporaryDirectory() as output, matplotlib.rc_context({"svg.fonttype": "none"}):
+            paths = save_figure(self.fig, "table", output)
+            svg = paths["svg"].read_text(encoding="utf-8")
+            for value in ("test", "model", "1 kPa", "2 kPa"):
+                self.assertEqual(svg.count(">" + value + "</text>"), 1)
+
+    def test_obstruction_moves_the_whole_table(self):
+        self.ax.text(0.05, 0.92, "(a)")
+        legend = self.table()
+        self.assertGreater(legend.get_window_extent().x0, self.ax.texts[0].get_window_extent().x1)
+        legend.set_bbox_to_anchor((2, 2))
+        with TemporaryDirectory() as output:
+            with self.assertRaisesRegex(ValueError, "inside"):
+                save_figure(self.fig, "outside", output)
+            self.assertFalse(list(Path(output).iterdir()))
+
+    def test_incomplete_row_is_not_silently_mislabelled(self):
+        self.rows[1] = self.rows[1][1:]
+        with self.assertRaisesRegex(ValueError, "one artist per method"):
+            self.table()
 
 
 if __name__ == "__main__":
